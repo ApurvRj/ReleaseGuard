@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="rgBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="rgInner" x1="16" y1="12" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#0b0e14" />
+    </linearGradient>
+  </defs>
+  <!-- Shield outer -->
+  <path d="M32 4L10 12.5V29.5C10 43.2 19.4 54.9 32 60C44.6 54.9 54 43.2 54 29.5V12.5L32 4Z" fill="url(#rgBg)" />
+  <!-- Shield inner dark cavity -->
+  <path d="M32 9.2L15 15.8V29.3C15 40.2 22.3 49.6 32 54C41.7 49.6 49 40.2 49 29.3V15.8L32 9.2Z" fill="url(#rgInner)" />
+  <!-- Pulse / canary signal check -->
+  <path d="M20.5 32.5H26L29.5 23.5L34.5 39L38 30.5L40.5 32.5H43.5" stroke="#10b981" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

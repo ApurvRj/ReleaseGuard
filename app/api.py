@@ -252,3 +252,7 @@ if UI_DIR.exists():
     @app.get("/info", include_in_schema=False)
     def serve_info() -> FileResponse:
         return FileResponse(str(UI_DIR / "info.html"))
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def serve_favicon() -> FileResponse:
+        return FileResponse(str(UI_DIR / "icon.svg"), media_type="image/svg+xml")
