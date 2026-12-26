@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReleaseGuard — Canary Verdict & Risk Gate</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <a href="#verdictView" class="skip-link">Skip to verdict &amp; charts</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>ReleaseGuard</h1>
+        <p class="subtitle">Advisory-only canary verdict &amp; deployment risk gate</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span class="pill" id="apiStatus">API: checking…</span>
+      <button class="btn btn-primary" id="toggleFormBtn">+ New Check</button>
+      <button class="btn btn-ghost" id="toggleCustomBtn">Custom JSON</button>
+      <button class="btn btn-ghost" id="toggleHistoryBtn">Audit History</button>
+      <a class="btn btn-ghost" href="/info">Guide / Info</a>
+    </div>
+  </header>
+
+  <nav class="quick-nav" aria-label="Quick navigation">
+    <span class="quick-nav-label">Jump to:</span>
+    <a href="#verdictHero" class="qnav-link">Overview</a>
+    <a href="#riskSection" class="qnav-link">Risk</a>
+    <a href="#chartsSection" class="qnav-link">Charts</a>
+    <a href="#signalsSection" class="qnav-link">Signals</a>
+    <a href="#logsSection" class="qnav-link">Logs &amp; Notes</a>
+    <span class="qnav-spacer"></span>
+    <button type="button" class="qnav-skip" id="skipScenariosBtn">Skip demo → Enter my data</button>
+  </nav>
+
+  <div class="layout">
+    <aside class="sidebar" id="scenarioSidebar">
+      <div class="sidebar-header">
+        <h2>Scenarios</h2>
+        <select id="sourceFilter" class="select-sm" aria-label="Filter scenarios by source">
+          <option value="all">All</option>
+          <option value="postmortem_inspired">Postmortem-inspired</option>
+          <option value="synthetic">Synthetic</option>
+        </select>
+      </div>
+      <div class="sidebar-skip-row">
+        <span class="meta-muted" style="font-size:11px;">Sample demos</span>
+        <button type="button" class="link-btn" id="sidebarSkipBtn">Skip → New Check</button>
+      </div>
+      <div id="scenarioList" class="scenario-list">
+        <div class="empty-muted">Loading scenarios…</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- Guided Input Form drawer -->
+      <section class="panel hidden" id="formPanel">
+        <div class="panel-header">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="manualTab">Manual Form</button>
+            <button class="tab-btn" data-tab="promTab">Pull from Prometheus</button>
+          </div>
+          <div class="panel-actions">
+            <button class="btn btn-ghost btn-sm" id="fillFromScenarioBtn">Fill from Active Scenario</button>
+            <button class="btn btn-ghost btn-sm" id="closeFormBtn">Close</button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Manual Form -->
+        <div id="manualTab" class="tab-pane">
+          <div class="form-grid-4">
+            <label class="field">
+              <span>Service</span>
+              <input id="fService" type="text" placeholder="checkout-api" value="checkout-api" />
+            </label>
+            <label class="field">
+              <span>Baseline Version</span>
+              <input id="fBaseVer" type="text" placeholder="1.4.1" value="1.4.1" />
+            </label>
+            <label class="field">
+              <span>Canary Version</span>
+              <input id="fCanVer" type="text" placeholder="1.4.2" value="1.4.2" />
+            </label>
+            <label class="field">
+              <span>Interval (sec)</span>
+              <input id="fInterval" type="number" min="1" value="60" />
+            </label>
+          </div>
+
+          <div class="subhead-row">
+            <h4 class="subhead">Metrics (comma, space, or newline separated numbers)</h4>
+            <div class="panel-actions">
+              <button class="btn btn-ghost btn-sm" id="addMetricRowBtn" type="button">+ Add Metric</button>
+              <label class="btn btn-ghost btn-sm file-label">
+                Import CSV
+                <input id="csvFileInput" type="file" accept=".csv,text/csv" hidden />
+              </label>
+            </div>
+          </div>
+          <div id="metricRows" class="metric-rows"></div>
+
+          <div class="grid-2" style="margin-top:12px;">
+            <label class="field">
+              <span>Baseline Logs (one per line)</span>
+              <textarea id="fBaseLogs" class="code-input code-sm" placeholder="2026-12-26T10:00:00Z INFO status=200"></textarea>
+            </label>
+            <label class="field">
+              <span>Canary Logs (one per line)</span>
+              <textarea id="fCanLogs" class="code-input code-sm" placeholder="2026-12-26T10:05:00Z ERROR TimeoutException"></textarea>
+            </label>
+          </div>
+
+          <label class="field" style="margin-top:12px;">
+            <span>Git Diff or PR Summary</span>
+            <textarea id="fDiff" class="code-input code-sm" placeholder="diff --git a/app/service.py b/app/service.py ... or plain PR summary"></textarea>
+          </label>
+
+          <div class="form-grid-3" style="margin-top:12px;">
+            <label class="field">
+              <span>Min Samples (per series)</span>
+              <input id="fMinSamples" type="number" min="1" value="20" />
+            </label>
+            <label class="field">
+              <span>Max Error Rate Increase (abs)</span>
+              <input id="fMaxErr" type="number" step="0.001" min="0" value="0.02" />
+            </label>
+            <label class="field">
+              <span>Max p95 Latency Increase (%)</span>
+              <input id="fMaxP95" type="number" step="1" min="0" value="50" />
+            </label>
+          </div>
+
+          <div class="form-footer">
+            <p class="error-text hidden" id="manualFormError"></p>
+            <button class="btn btn-primary" id="runFormBtn" type="button">Run Verdict</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Live Prometheus Fetch -->
+        <div id="promTab" class="tab-pane hidden">
+          <div class="form-grid-4">
+            <label class="field field-wide">
+              <span>Prometheus URL</span>
+              <input id="pUrl" type="url" placeholder="http://localhost:9090" />
+            </label>
+            <label class="field">
+              <span>Service</span>
+              <input id="pService" type="text" value="checkout-api" />
+            </label>
+            <label class="field">
+              <span>Step</span>
+              <input id="pStep" type="text" value="60s" />
+            </label>
+          </div>
+          <div class="form-grid-4" style="margin-top:10px;">
+            <label class="field">
+              <span>Baseline Version</span>
+              <input id="pBaseVer" type="text" value="1.4.1" />
+            </label>
+            <label class="field">
+              <span>Canary Version</span>
+              <input id="pCanVer" type="text" value="1.4.2" />
+            </label>
+            <label class="field">
+              <span>Start (RFC3339 or Unix)</span>
+              <input id="pStart" type="text" placeholder="2026-12-26T10:00:00Z" />
+            </label>
+            <label class="field">
+              <span>End (RFC3339 or Unix)</span>
+              <input id="pEnd" type="text" placeholder="2026-12-26T10:30:00Z" />
+            </label>
+          </div>
+
+          <div class="subhead-row">
+            <h4 class="subhead">PromQL Queries (Baseline vs Canary)</h4>
+            <button class="btn btn-ghost btn-sm" id="addPromRowBtn" type="button">+ Add Query</button>
+          </div>
+          <div id="promRows" class="metric-rows"></div>
+
+          <label class="field" style="margin-top:12px;">
+            <span>Optional Git Diff / PR Summary</span>
+            <textarea id="pDiff" class="code-input code-sm" placeholder="Paste git diff or short PR summary"></textarea>
+          </label>
+
+          <div class="form-footer">
+            <p class="error-text hidden" id="promFormError"></p>
+            <button class="btn btn-primary" id="runPromBtn" type="button">Fetch &amp; Run Verdict</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Custom JSON input drawer -->
+      <section class="panel hidden" id="customPanel">
+        <div class="panel-header">
+          <h3>Run Custom <code>POST /run</code> Payload</h3>
+          <button class="btn btn-primary" id="runCustomBtn">Run Verdict</button>
+        </div>
+        <textarea id="customJsonInput" class="code-input" spellcheck="false"></textarea>
+        <p class="error-text hidden" id="customJsonError"></p>
+      </section>
+
+      <!-- Audit History drawer -->
+      <section class="panel hidden" id="historyPanel">
+        <div class="panel-header">
+          <h3>Audit History (<code>GET /runs</code>)</h3>
+          <button class="btn btn-ghost btn-sm" id="refreshHistoryBtn">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Service</th>
+                <th>Version</th>
+                <th>Verdict</th>
+                <th>Risk</th>
+                <th>Conf.</th>
+                <th>Time (UTC)</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody">
+              <tr><td colspan="7" class="empty-muted">No runs recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Active Verdict View -->
+      <div id="verdictView">
+        <section class="verdict-hero" id="verdictHero">
+          <div class="hero-left">
+            <div class="eyebrow" id="metaLine">Select a scenario on the left to evaluate</div>
+            <div class="verdict-row">
+              <span class="verdict-badge badge-idle" id="verdictBadge">READY</span>
+              <span class="review-chip hidden" id="reviewChip">HUMAN REVIEW REQUIRED</span>
+              <span class="source-chip hidden" id="sourceChip"></span>
+            </div>
+            <p class="explanation" id="explanationText">
+              Statistics and deterministic hard rules decide the verdict; the LLM only explains computed evidence and can never override a hard-fail rule.
+            </p>
+            <div id="rulesContainer" class="chip-row"></div>
+          </div>
+          <div class="hero-metrics">
+            <div class="kpi">
+              <span class="kpi-label">Risk Score</span>
+              <span class="kpi-value" id="kpiRisk">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Confidence</span>
+              <span class="kpi-value" id="kpiConfidence">—</span>
+            </div>
+            <div class="kpi">
+              <span class="kpi-label">Min Samples</span>
+              <span class="kpi-value" id="kpiSamples">—</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="riskSection" class="grid-2 scroll-target">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Risk Breakdown</h3>
+              <span class="meta-muted" id="runIdLabel"></span>
+            </div>
+            <div class="bars" id="riskBars">
+              <div class="empty-muted">Run a scenario to view score breakdown.</div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Change Risk &amp; Factors</h3>
+              <span class="meta-muted" id="changeMeta">—</span>
+            </div>
+            <div id="changeRiskBody" class="empty-muted">No diff analyzed yet.</div>
+          </div>
+        </section>
+
+        <section id="chartsSection" class="panel scroll-target">
+          <div class="panel-header">
+            <h3>Baseline vs Canary Metrics</h3>
+            <div class="legend">
+              <span class="legend-item"><i class="dot dot-baseline"></i>Baseline</span>
+              <span class="legend-item"><i class="dot dot-canary"></i>Canary</span>
+            </div>
+          </div>
+          <div class="charts-grid" id="chartsGrid">
+            <div class="empty-muted">Select a scenario to plot time-series comparisons.</div>
+          </div>
+        </section>
+
+        <section id="signalsSection" class="panel scroll-target">
+          <div class="panel-header">
+            <h3>Statistical Signal Table</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>Baseline</th>
+                  <th>Canary</th>
+                  <th>Delta %</th>
+                  <th>p-value</th>
+                  <th>Effect (d)</th>
+                  <th>Trend / min</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="signalsBody">
+                <tr><td colspan="8" class="empty-muted">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="logsSection" class="grid-2 scroll-target">
+          <div class="panel">
+            <div class="panel-header">
+              <h3>New Canary-Only Error Signatures</h3>
+            </div>
+            <div id="logsBody" class="empty-muted">No new error signatures.</div>
+          </div>
+          <div class="panel">
+            <div class="panel-header">
+              <h3>Assumptions &amp; Audit Notes</h3>
+            </div>
+            <ul id="assumptionsList" class="plain-list">
+              <li class="empty-muted">Advisory only. Does not execute rollbacks.</li>
+            </ul>
+          </div>
+        </section>
+        <div class="back-top-row">
+          <a href="#verdictHero" class="link-btn">↑ Back to top</a>
+          <a href="/info" class="link-btn">Full Guide &amp; API Reference →</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReleaseGuard — Guide &amp; Documentation</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <a href="#guideMain" class="skip-link">Skip to guide content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>ReleaseGuard Guide</h1>
+        <p class="subtitle">What it does, how it decides, and how to use it in daily deployments</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-primary" href="/">← Back to Dashboard</a>
+    </div>
+  </header>
+
+  <div class="info-layout">
+    <aside class="info-toc">
+      <h3>Quick Navigation</h3>
+      <a href="#overview">1. What ReleaseGuard Does</a>
+      <a href="#verdicts">2. Verdicts Explained</a>
+      <a href="#pipeline">3. Decision Pipeline</a>
+      <a href="#how-to-input">4. How to Input Data</a>
+      <a href="#api-examples">5. API &amp; CI Examples</a>
+      <a href="#policy">6. Policy &amp; Hard Rules</a>
+      <a href="#signals-logs">7. Stats, Logs &amp; Diff Analysis</a>
+      <a href="#faq-limits">8. Limitations &amp; Safety</a>
+    </aside>
+
+    <main id="guideMain" class="info-main">
+      <section id="overview" class="panel">
+        <div class="eyebrow">Advisory-only canary release gate</div>
+        <h2 class="info-title">What ReleaseGuard Does</h2>
+        <p class="info-p">
+          <strong>ReleaseGuard</strong> helps teams decide whether a canary deployment is safe to promote to production.
+          You give it three things—your <strong>code change (git diff or PR summary)</strong>,
+          <strong>baseline vs. canary metrics</strong>, and <strong>sample logs</strong>—and it returns a clear verdict
+          with the exact numbers and evidence behind it.
+        </p>
+        <div class="callout">
+          <strong>Core Principle:</strong> Statistics and deterministic rules decide the verdict. The LLM (optional, Gemini or Groq)
+          is only used to write a plain-language explanation citing computed evidence—and it is
+          <strong>never called</strong> when a hard-fail rule triggers. ReleaseGuard is <strong>advisory only</strong>:
+          it recommends a verdict and never triggers rollbacks automatically.
+        </div>
+        <div class="grid-3-cards">
+          <div class="info-card">
+            <h4>Catches Hidden Issues</h4>
+            <p>Detects slow memory leaks (linear slope checks), new canary-only error signatures, and risky DB/config diffs even when error rates look calm.</p>
+          </div>
+          <div class="info-card">
+            <h4>Reduces Noise &amp; False Alarms</h4>
+            <p>Uses Welch's t-test, Mann-Whitney U, effect size, and minimum sample counts so noisy-but-healthy traffic stays <code>PROMOTE</code>.</p>
+          </div>
+          <div class="info-card">
+            <h4>Leaves an Audit Trail</h4>
+            <p>Every evaluation is persisted with its run ID, version pair, risk breakdown, triggered rules, and explanation for post-release reviews.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="verdicts" class="panel">
+        <h2 class="info-title">Verdicts Explained</h2>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Verdict</th>
+                <th>Meaning</th>
+                <th>When It Happens</th>
+                <th>Recommended Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="status-pill status-ok">PROMOTE</span></td>
+                <td>Healthy canary</td>
+                <td>Enough samples, no significant regressions, no repeated new errors, low static change risk.</td>
+                <td>Proceed with staged rollout to 100%.</td>
+              </tr>
+              <tr>
+                <td><span class="status-pill status-warn">HOLD</span></td>
+                <td>Potential risk</td>
+                <td>Warning-level regression (moderate latency/error creep, slow leak), repeated new error signature, or DB migration + config change with clean metrics.</td>
+                <td>Pause promotion, inspect flagged signals/diffs, or extend canary window.</td>
+              </tr>
+              <tr>
+                <td><span class="status-pill status-critical">ROLLBACK</span></td>
+                <td>Unsafe release</td>
+                <td>Hard policy rule breached (error spike, p95/p99 hard limit, repeated fatal/panic/OOM log signature) or high combined risk score (≥ 0.75).</td>
+                <td>Abort rollout and roll back after human confirmation.</td>
+              </tr>
+              <tr>
+                <td><span class="status-pill status-insufficient_data">NEEDS_REVIEW</span></td>
+                <td>Uncertain / low data</td>
+                <td>Fewer than <code>min_samples</code> data points, no metrics provided, or materially conflicting signals (e.g., latency dropped while errors climbed).</td>
+                <td>Do not guess—wait for more samples or have an engineer inspect.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="pipeline" class="panel">
+        <h2 class="info-title">Decision Pipeline</h2>
+        <p class="info-p">Implemented as a parallel LangGraph workflow so runtime and static checks run independently before scoring:</p>
+        <div class="flow-steps">
+          <div class="flow-step"><span class="step-num">1</span><div><strong>Change Analyzer</strong><br><span class="meta-muted">Parses git diff / PR summary for DB migrations, configs, deps, auth/security paths, churn, and missing tests.</span></div></div>
+          <div class="flow-step"><span class="step-num">2</span><div><strong>Metric Comparator</strong><br><span class="meta-muted">Runs Welch's t-test, Mann-Whitney U, Cohen's d, min-sample checks, and leak slope analysis on every metric.</span></div></div>
+          <div class="flow-step"><span class="step-num">3</span><div><strong>Log Analyzer</strong><br><span class="meta-muted">Normalizes timestamps/UUIDs/IPs/IDs, clusters lines, and isolates error signatures unique to the canary.</span></div></div>
+          <div class="flow-step"><span class="step-num">4</span><div><strong>Risk Scorer</strong><br><span class="meta-muted">Combines metric risk, log risk, and static change risk into a single <code>0.0–1.0</code> score with transparent breakdown.</span></div></div>
+          <div class="flow-step"><span class="step-num">5</span><div><strong>Hard Rules &amp; Confidence Gate</strong><br><span class="meta-muted">Hard violations immediately return <code>ROLLBACK</code> (skipping LLM). Low-data/conflicting cases route to <code>NEEDS_REVIEW</code>.</span></div></div>
+          <div class="flow-step"><span class="step-num">6</span><div><strong>Reasoner &amp; Audit Store</strong><br><span class="meta-muted">Writes a plain-language evidence-cited summary (LLM or deterministic fallback) and saves the audit record to SQLite/PostgreSQL.</span></div></div>
+        </div>
+      </section>
+
+      <section id="how-to-input" class="panel">
+        <h2 class="info-title">How to Use It (4 Ways to Input Real Data)</h2>
+        <div class="grid-2">
+          <div class="info-card">
+            <h4>Option 1: Guided Manual Form (UI)</h4>
+            <ol class="plain-list">
+              <li>Click <strong>+ New Check</strong> in the top bar (or <strong>Skip to New Check</strong> on the dashboard).</li>
+              <li>Enter your service name, baseline version, canary version, and sampling interval.</li>
+              <li>Paste baseline &amp; canary numbers separated by commas, spaces, or newlines—or click <strong>Import CSV</strong> (headers like <code>error_rate_baseline,error_rate_canary</code> or <code>baseline_*,canary_*</code>).</li>
+              <li>Optionally paste baseline/canary logs, your git diff (or plain PR summary), and adjust policy thresholds.</li>
+              <li>Click <strong>Run Verdict</strong> to view charts, signals, and save the audit record.</li>
+            </ol>
+          </div>
+          <div class="info-card">
+            <h4>Option 2: Pull from Prometheus (UI or API)</h4>
+            <ol class="plain-list">
+              <li>Open <strong>+ New Check → Pull from Prometheus</strong>.</li>
+              <li>Enter your Prometheus server base URL (e.g. <code>http://localhost:9090</code>).</li>
+              <li>Pick the time window (RFC3339 or Unix timestamps) and step (e.g. <code>60s</code>).</li>
+              <li>Provide baseline &amp; canary PromQL queries for each metric.</li>
+              <li>Click <strong>Fetch &amp; Run Verdict</strong>—ReleaseGuard queries <code>/api/v1/query_range</code> and evaluates immediately.</li>
+            </ol>
+          </div>
+          <div class="info-card">
+            <h4>Option 3: Custom JSON (UI)</h4>
+            <p class="info-p" style="margin-bottom:0;">
+              Click <strong>Custom JSON</strong> in the top bar to paste or edit a full <code>POST /run</code> payload directly—great for replaying saved incidents or tweaking specific fields. You can also click any demo scenario and then <strong>+ New Check → Fill from Active Scenario</strong> to modify it.
+            </p>
+          </div>
+          <div class="info-card">
+            <h4>Option 4: Automated CI/CD Webhooks</h4>
+            <p class="info-p" style="margin-bottom:0;">
+              Call <code>POST /run</code>, <code>POST /integrations/prometheus</code>, or <code>POST /webhooks/github-actions</code> from your deployment pipeline. Every call returns a structured JSON verdict and stores an audit entry in <code>GET /runs</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="api-examples" class="panel">
+        <h2 class="info-title">API &amp; CI/CD Examples</h2>
+
+        <h4 class="subhead" style="margin:8px 0 6px;">1. Standard Verdict Request (<code>POST /run</code>)</h4>
+        <pre class="code-block">curl -X POST http://127.0.0.1:8000/run \
+  -H "Content-Type: application/json" \
+  -d '{
+    "input": {
+      "service": "checkout-api",
+      "version": "1.4.2",
+      "baseline_version": "1.4.1",
+      "diff": "diff --git a/app/pay.py b/app/pay.py\n...",
+      "metrics": {
+        "baseline": { "error_rate": [0.004, 0.005, ...], "latency_p95_ms": [180, 176, ...] },
+        "canary":   { "error_rate": [0.004, 0.006, ...], "latency_p95_ms": [182, 185, ...] },
+        "interval_seconds": 60
+      },
+      "logs": { "baseline": ["INFO status=200"], "canary": ["ERROR TimeoutException"] },
+      "policy": { "max_error_rate_increase": 0.02, "max_p95_increase_pct": 50, "min_samples": 20 }
+    }
+  }'</pre>
+
+        <h4 class="subhead" style="margin:14px 0 6px;">2. GitHub Actions Canary Gate (<code>POST /webhooks/github-actions</code>)</h4>
+        <pre class="code-block">curl -X POST http://127.0.0.1:8000/webhooks/github-actions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "repository": "org/checkout-api",
+    "sha": "abcdef123456",
+    "baseline_sha": "111111222222",
+    "metrics": { "baseline": {...}, "canary": {...}, "interval_seconds": 60 }
+  }'</pre>
+        <p class="meta-muted" style="margin:6px 0 0;">Returns <code>advisory_only: true</code>, <code>verdict</code>, <code>recommended_gate</code> (<code>"pass"</code> or <code>"block"</code>), and the full report.</p>
+
+        <h4 class="subhead" style="margin:14px 0 6px;">3. Live Endpoints Summary</h4>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Method &amp; Path</th><th>Purpose</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>GET /</code></td><td>Main dashboard UI</td></tr>
+              <tr><td><code>GET /info</code></td><td>This guide &amp; documentation page</td></tr>
+              <tr><td><code>GET /health</code></td><td>Health &amp; version check</td></tr>
+              <tr><td><code>POST /run</code></td><td>Run canary verdict on structured JSON input</td></tr>
+              <tr><td><code>POST /integrations/prometheus</code></td><td>Run verdict from raw Prometheus <code>query_range</code> JSON</td></tr>
+              <tr><td><code>POST /integrations/prometheus/fetch</code></td><td>Query a live Prometheus URL and run verdict</td></tr>
+              <tr><td><code>POST /webhooks/github-actions</code></td><td>Advisory CI/CD gate webhook</td></tr>
+              <tr><td><code>GET /runs</code>, <code>GET /runs/{run_id}</code></td><td>List or inspect persisted audit records</td></tr>
+              <tr><td><code>GET /scenarios</code>, <code>GET /scenarios/{id}</code></td><td>Browse built-in synthetic &amp; postmortem-inspired scenarios</td></tr>
+              <tr><td><code>GET /docs</code></td><td>Interactive Swagger / OpenAPI explorer</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="policy" class="panel">
+        <h2 class="info-title">Default Policy &amp; Hard Rules</h2>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>Setting</th><th>Default</th><th>Effect</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>min_samples</code></td><td><code>20</code></td><td>Minimum paired samples per metric before issuing a promote/rollback verdict; otherwise <code>NEEDS_REVIEW</code>.</td></tr>
+              <tr><td><code>max_error_rate_increase</code></td><td><code>0.02</code> (+2 pp)</td><td>Hard rule → immediate <code>ROLLBACK</code> (LLM skipped).</td></tr>
+              <tr><td><code>max_error_rate_absolute</code></td><td><code>0.10</code> (10%)</td><td>Hard ceiling → immediate <code>ROLLBACK</code> (LLM skipped).</td></tr>
+              <tr><td><code>max_p95_increase_pct</code></td><td><code>50%</code></td><td>Hard rule → immediate <code>ROLLBACK</code> (LLM skipped).</td></tr>
+              <tr><td><code>max_p99_increase_pct</code></td><td><code>75%</code></td><td>Hard rule → immediate <code>ROLLBACK</code> (LLM skipped).</td></tr>
+              <tr><td><code>warn_error_rate_increase</code></td><td><code>0.005</code> (+0.5 pp)</td><td>Soft warning → pushes score into <code>HOLD</code> band.</td></tr>
+              <tr><td><code>warn_p95_increase_pct</code></td><td><code>20%</code></td><td>Soft warning → pushes score into <code>HOLD</code> band.</td></tr>
+              <tr><td><code>memory_leak_slope_threshold_per_min</code></td><td><code>0.005</code> (+0.5%/min)</td><td>Linear trend detector catches slow leaks when R² ≥ 0.55 and p &lt; alpha.</td></tr>
+              <tr><td><code>custom_max_increases_pct</code></td><td><code>{}</code></td><td>Add custom per-metric hard limits (e.g. <code>{"checkout_latency": 30}</code>).</td></tr>
+              <tr><td>Fatal canary-only log signature</td><td><code>count ≥ 3</code></td><td>Repeated <code>FATAL</code> / <code>PANIC</code> / <code>OOM</code> / <code>ConnectionPoolExhausted</code> unique to canary → immediate <code>ROLLBACK</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="signals-logs" class="panel">
+        <h2 class="info-title">How Signals, Logs &amp; Diffs Are Scored</h2>
+        <ul class="plain-list">
+          <li><strong>Statistical comparisons:</strong> Every metric requires both Welch's t-test significance (<code>p &lt; 0.05</code>) AND either Mann-Whitney U corroboration or a large effect size (<code>|d| ≥ 0.8</code>), plus a minimum practical effect (<code>|d| ≥ 0.35</code>) to suppress tiny high-sample jitter.</li>
+          <li><strong>Conflicting signal detection:</strong> Minor random drift (like <code>-3%</code> CPU noise) does not block a regression verdict; only a <em>material</em> improvement (≥ 10% relative or ≥ <code>warn_error_rate_increase</code>) opposing a warning/critical regression routes to <code>NEEDS_REVIEW</code>.</li>
+          <li><strong>Log normalization:</strong> ISO timestamps, UUIDs, hex pointers, IP addresses, request/trace IDs, and multi-digit numbers are replaced with placeholders so equivalent exceptions cluster together cleanly.</li>
+          <li><strong>Change risk heuristics:</strong> Scans diffs for DB migrations (+0.35), config/infra changes (+0.25), dependencies (+0.15), auth/security/billing paths (+0.15), code changed without tests (+0.12), large churn (+0.07 to +0.15), and wide file count (+0.10).</li>
+          <li><strong>LLM explanation mode:</strong> Set <code>LLM_PROVIDER=gemini</code> or <code>groq</code> with your API key in <code>.env</code> for LLM-written summaries; leave it as <code>none</code> (default) for instant deterministic evidence-cited explanations.</li>
+        </ul>
+      </section>
+
+      <section id="faq-limits" class="panel">
+        <h2 class="info-title">Limitations &amp; Operational Notes</h2>
+        <ul class="plain-list">
+          <li><strong>Advisory only:</strong> ReleaseGuard does not trigger automated rollbacks—engineers or CI policy decide the final action.</li>
+          <li><strong>Tune per service:</strong> Default thresholds are sensible starting points, not universal constants. Adjust <code>policy</code> per endpoint criticality and normal traffic variance.</li>
+          <li><strong>Watch external shifts:</strong> Seasonal traffic changes, upstream dependency outages, and uneven canary routing can mimic regressions.</li>
+          <li><strong>Audit storage:</strong> Defaults to local SQLite (<code>releaseguard_audit.db</code>); set <code>DATABASE_URL=postgresql://...</code> to persist audits in PostgreSQL.</li>
+        </ul>
+        <div class="form-footer" style="justify-content:flex-start;">
+          <a class="btn btn-primary" href="/">Open Dashboard</a>
+          <a class="btn btn-ghost" href="#overview">↑ Back to Top</a>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

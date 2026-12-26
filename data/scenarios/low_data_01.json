@@ -1,0 +1,93 @@
+{
+  "run_id": "low_data_01",
+  "input": {
+    "service": "notifications-api",
+    "version": "1.2.1",
+    "baseline_version": "1.2.0",
+    "diff": "diff --git a/app/pricing.py b/app/pricing.py\n--- a/app/pricing.py\n+++ b/app/pricing.py\n@@ -12,4 +12,5 @@ def apply_discount(total, pct):\n-    return total * (1 - pct)\n+    clamped = max(0.0, min(pct, 0.5))\n+    return total * (1 - clamped)\ndiff --git a/tests/test_pricing.py b/tests/test_pricing.py\n--- a/tests/test_pricing.py\n+++ b/tests/test_pricing.py\n@@ -5,0 +6,3 @@\n+def test_discount_clamped():\n+    assert apply_discount(100, 0.9) == 50\n",
+    "metrics": {
+      "baseline": {
+        "error_rate": [
+          0.0046,
+          0.00524,
+          0.00317
+        ],
+        "latency_p95_ms": [
+          179.29,
+          193.94,
+          166.77
+        ],
+        "latency_p99_ms": [
+          346.09,
+          283.22,
+          303.09
+        ],
+        "cpu": [
+          39.15,
+          48.56,
+          40.49
+        ],
+        "memory": [
+          54.25,
+          54.44,
+          55.14
+        ]
+      },
+      "canary": {
+        "error_rate": [
+          0.00351,
+          0.0038,
+          0.0
+        ],
+        "latency_p95_ms": [
+          180.69,
+          180.21,
+          192.46
+        ],
+        "latency_p99_ms": [
+          336.18,
+          306.25,
+          326.32
+        ],
+        "cpu": [
+          38.7,
+          44.3,
+          40.28
+        ],
+        "memory": [
+          53.22,
+          54.72,
+          57.1
+        ]
+      },
+      "interval_seconds": 60
+    },
+    "logs": {
+      "baseline": [
+        "2026-12-26T10:00:01Z INFO checkout-api req_id=abc12345 status=200 latency=118ms",
+        "2026-12-26T10:01:12Z INFO checkout-api req_id=def67890 status=200 latency=124ms",
+        "2026-12-26T10:02:05Z WARN checkout-api req_id=ghi11122 retrying upstream cache read"
+      ],
+      "canary": [
+        "2026-12-26T10:00:01Z INFO checkout-api req_id=abc12345 status=200 latency=118ms",
+        "2026-12-26T10:01:12Z INFO checkout-api req_id=def67890 status=200 latency=124ms",
+        "2026-12-26T10:02:05Z WARN checkout-api req_id=ghi11122 retrying upstream cache read"
+      ]
+    },
+    "policy": {
+      "max_error_rate_increase": 0.02,
+      "max_error_rate_absolute": 0.1,
+      "max_p95_increase_pct": 50.0,
+      "max_p99_increase_pct": 75.0,
+      "warn_error_rate_increase": 0.005,
+      "warn_p95_increase_pct": 20.0,
+      "warn_cpu_increase_pct": 25.0,
+      "warn_memory_increase_pct": 20.0,
+      "min_samples": 20,
+      "alpha": 0.05,
+      "memory_leak_slope_threshold_per_min": 0.005,
+      "hold_risk_threshold": 0.35,
+      "rollback_risk_threshold": 0.75
+    }
+  }
+}
