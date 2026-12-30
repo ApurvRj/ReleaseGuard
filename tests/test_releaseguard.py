@@ -215,8 +215,13 @@ def test_api_run_and_audit_persistence(tmp_path) -> None:
     body = resp.json()
     assert body["run_id"] == "api-run-001"
     assert body["tool"] == "releaseguard"
-    assert body["status"] == "verdict_ready"
+    assert body["status"] == "success"
+    assert body["outcome"] == "PROMOTE"
     assert body["artifacts"]["verdict"] == "PROMOTE"
+    assert body["error"] is None
+    assert body["meta"]["contract_version"] == "0.1.0"
+    assert body["meta"]["mode"] == "offline"
+    assert body["meta"]["latency_ms"] >= 0.0
 
     fetched = client.get("/runs/api-run-001")
     assert fetched.status_code == 200

@@ -1,0 +1,14 @@
+{
+  "service": "checkout-api",
+  "version": "1.4.2",
+  "baseline_version": "1.4.1",
+  "metrics": {
+    "interval_seconds": 60,
+    "baseline": {
+      "error_rate": [0.01, 0.01, 0.012, 0.01, 0.011]
+    },
+    "canary": {
+      "error_rate": [0.01, 0.011, 0.01, 0.012, 0.011]
+    }
+  }
+}
