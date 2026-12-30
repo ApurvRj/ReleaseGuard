@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import hmac
 import json
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app import __version__
 from app.adapters.prometheus import (
@@ -19,11 +24,24 @@ from app.adapters.prometheus import (
     convert_prometheus_payloads,
     fetch_prometheus_range,
 )
+from app.contract import (
+    CONTRACT_VERSION,
+    TOOL_NAME,
+    ContractRunRequest,
+    ContractRunResponse,
+    Mode,
+    build_contract_response,
+    build_error_response,
+    build_failed_response,
+    to_internal_request,
+)
 from app.graph import run_release_guard
 from app.models import AuditRecord, LogsPayload, MetricsPayload, PolicyConfig, ReleaseGuardInput, RunRequest, RunResponse
 from app.storage import AuditStore, build_audit_store
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 UI_DIR = ROOT / "ui"
@@ -75,16 +93,106 @@ class GitHubActionsWebhookPayload(BaseModel):
     policy: PolicyConfig = Field(default_factory=PolicyConfig)
 
 
+def _verify_bearer_auth(authorization: str | None) -> None:
+    """Enforce Authorization: Bearer <DEVPILOT_API_KEY> when configured."""
+    expected_key = os.getenv("DEVPILOT_API_KEY", "").strip()
+    if not expected_key:
+        return
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Invalid or missing Bearer token")
+    provided = authorization[len("Bearer "):].strip()
+    if not hmac.compare_digest(provided, expected_key):
+        raise HTTPException(status_code=401, detail="Invalid or missing Bearer token")
+
+
+def _get_timeout_seconds(options: dict[str, Any]) -> float:
+    raw_default = os.getenv("RELEASEGUARD_TIMEOUT_S", "30").strip()
+    try:
+        server_max = max(0.1, float(raw_default))
+    except ValueError:
+        server_max = 30.0
+    # Treat caller-supplied options as untrusted: allow lowering timeout, never raising it above server max.
+    opt_timeout = options.get("timeout_s")
+    if isinstance(opt_timeout, (int, float)) and not isinstance(opt_timeout, bool) and opt_timeout > 0:
+        return min(server_max, float(opt_timeout))
+    return server_max
+
+
+def _run_with_timeout(internal_req: RunRequest, timeout_s: float) -> RunResponse:
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(run_release_guard, internal_req)
+    try:
+        return future.result(timeout=timeout_s)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "tool": "releaseguard", "version": __version__}
+    return {
+        "status": "ok",
+        "tool": TOOL_NAME,
+        "contract_version": CONTRACT_VERSION,
+    }
 
 
-@app.post("/run", response_model=RunResponse)
-def run_verdict(request: RunRequest) -> RunResponse:
-    response = run_release_guard(request)
-    get_store().save(request, response)
-    return response
+@app.post("/run", response_model=ContractRunResponse)
+def run_verdict(
+    request: ContractRunRequest,
+    authorization: str | None = Header(default=None),
+) -> ContractRunResponse:
+    _verify_bearer_auth(authorization)
+    started = time.perf_counter()
+    logger.info(
+        "releaseguard.run start run_id=%s parent_run_id=%s",
+        request.run_id,
+        request.parent_run_id,
+    )
+
+    try:
+        internal_req, synthetic_metrics = to_internal_request(request)
+    except ValidationError as exc:
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        return build_failed_response(request.run_id, exc, latency_ms)
+
+    timeout_s = _get_timeout_seconds(request.options)
+    try:
+        internal_resp = _run_with_timeout(internal_req, timeout_s)
+    except FuturesTimeoutError:
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        logger.warning("releaseguard.run timeout run_id=%s timeout_s=%s", request.run_id, timeout_s)
+        return build_error_response(
+            run_id=request.run_id,
+            code="timeout",
+            message=f"Evaluation timed out after {timeout_s:g}s.",
+            retryable=True,
+            latency_ms=latency_ms,
+            mode=Mode.OFFLINE,
+        )
+    except Exception:
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        logger.exception("releaseguard.run internal_error run_id=%s", request.run_id)
+        return build_error_response(
+            run_id=request.run_id,
+            code="internal_error",
+            message="ReleaseGuard encountered an internal error.",
+            retryable=True,
+            latency_ms=latency_ms,
+            mode=Mode.OFFLINE,
+        )
+
+    try:
+        get_store().save(internal_req, internal_resp)
+    except Exception:
+        logger.exception("releaseguard.run audit_save_failed run_id=%s", request.run_id)
+
+    latency_ms = (time.perf_counter() - started) * 1000.0
+    return build_contract_response(
+        run_id=request.run_id,
+        internal_resp=internal_resp,
+        latency_ms=latency_ms,
+        synthetic_metrics=synthetic_metrics,
+    )
 
 
 class PrometheusFetchRequest(BaseModel):
@@ -152,11 +260,12 @@ def fetch_and_run_prometheus(payload: PrometheusFetchRequest) -> RunResponse:
             for name, query in payload.canary_queries.items()
             if query.strip()
         }
-    except Exception as exc:
+    except Exception:
+        logger.exception("prometheus.fetch failed service=%s", payload.service)
         raise HTTPException(
             status_code=502,
-            detail=f"Failed to fetch metrics from Prometheus: {exc}",
-        ) from exc
+            detail="Failed to fetch metrics from Prometheus.",
+        )
 
     metrics = convert_prometheus_payloads(baseline_raw, canary_raw)
     kwargs: dict[str, Any] = {}

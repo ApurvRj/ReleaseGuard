@@ -21,7 +21,8 @@ async function checkHealth() {
     const res = await fetch(`${API_BASE}/health`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    pill.textContent = `API: ok (v${data.version})`;
+    const ver = data.version || data.contract_version || "ok";
+    pill.textContent = `API: ok (v${ver})`;
     pill.classList.add("ok");
   } catch (err) {
     pill.textContent = "API: offline";
@@ -261,20 +262,26 @@ function renderVerdict(payload, resp) {
         .join("")
     : `<tr><td colspan="8" class="empty-muted">No signals computed.</td></tr>`;
 
-  // Logs
-  const sigs = resp.artifacts.new_error_signatures || [];
-  el("logsBody").innerHTML = sigs.length
-    ? sigs
-        .map(
-          (s) => `
+  // Logs (supports both contract `new_error_signature_details` / string[] and legacy object[])
+  const sigDetails = resp.artifacts.new_error_signature_details || resp.artifacts.new_error_signatures || [];
+  el("logsBody").innerHTML = sigDetails.length
+    ? sigDetails
+        .map((s) => {
+          if (typeof s === "string") {
+            return `
+              <div class="sig-item">
+                <div class="sig-code">${escapeHtml(s)}</div>
+              </div>`;
+          }
+          return `
           <div class="sig-item">
             <div class="sig-head">
               <span class="status-pill status-${s.severity === "high" ? "critical" : s.severity === "medium" ? "warn" : "ok"}">${escapeHtml(s.severity)}</span>
               <span class="meta-muted">canary count: ${s.canary_count} (baseline: 0)</span>
             </div>
             <div class="sig-code">${escapeHtml(s.signature)}</div>
-          </div>`
-        )
+          </div>`;
+        })
         .join("")
     : `<span class="empty-muted">No new canary-only error signatures detected.</span>`;
 
